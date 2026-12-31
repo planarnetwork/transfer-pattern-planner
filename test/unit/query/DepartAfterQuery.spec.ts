@@ -2,7 +2,9 @@ import type { DateNumber, DayOfWeek, ServiceCalendar } from "@gb-transit/gtfs-lo
 import { describe, expect, it } from "vitest";
 import type { GtfsData } from "../../../src/gtfs/GtfsLoader.js";
 import { DepartAfterQuery } from "../../../src/query/DepartAfterQuery.js";
-import { between, calls, st, stopsFor } from "../util.js";
+import type { JourneyFilter } from "../../../src/query/JourneyFilter.js";
+import { MultipleCriteriaFilter } from "../../../src/query/MultipleCriteriaFilter.js";
+import { at, between, calls, st, stopsFor } from "../util.js";
 
 describe("DepartAfterQuery", () => {
 
@@ -24,6 +26,37 @@ describe("DepartAfterQuery", () => {
     await inTimezone("America/New_York", () => query.plan(["A"], ["B"], new Date("2026-09-08T20:00:00-04:00"), 1000));
 
     expect(days).toEqual([{ date: 20260908, dow: 2 }]);
+  });
+
+  it("returns the same journeys from a filter it is given as from its own", async () => {
+    const stops = stopsFor("A", "B", "C");
+    const trips = between(stops, [
+      ["A", "C", [calls(stops, st("A", 1000), st("C", 1500)), calls(stops, st("A", 1100), st("C", 1400))]],
+      ["B", "C", [calls(stops, st("B", 1200), st("C", 1400))]]
+    ]);
+    const gtfs: GtfsData = { trips, transfers: [], interchange: [], stops, feedStops: {}, stations: new Map() };
+    const planWith = (filters?: JourneyFilter[]) => new DepartAfterQuery(gtfs, { getPatterns: () => [[]] }, filters)
+      .plan(["A", "B"], ["C"], new Date("2026-09-08T12:00:00"), 900);
+
+    const journeys = await planWith();
+
+    expect(journeys.map(j => [j.origin, j.departureTime, j.arrivalTime])).toEqual([["B", 1200, 1400]]);
+    expect(await planWith([new MultipleCriteriaFilter()])).toEqual(journeys);
+    expect(await planWith([])).toHaveLength(3);
+  });
+
+  it("boards at the last origin and leaves at the first destination a train calls at", async () => {
+    const stops = stopsFor("A", "B", "C", "D");
+    // the patterns have the trip from A to D only, as though nothing were stored from B or to C
+    const through = calls(stops, st("A", 1000), st("B", 1100), st("C", 1200), st("D", 1300));
+    const trips = between(stops, [["A", "D", [through]]]);
+    const gtfs: GtfsData = { trips, transfers: [], interchange: [], stops, feedStops: {}, stations: new Map() };
+    const patterns = { getPatterns: (origin: number) => origin === at(stops, "A") ? [[]] : [] };
+
+    const journeys = await new DepartAfterQuery(gtfs, patterns)
+      .plan(["A", "B"], ["D", "C"], new Date("2026-09-08T12:00:00"), 900);
+
+    expect(journeys.map(j => [j.origin, j.destination, j.departureTime, j.arrivalTime])).toEqual([["B", "C", 1100, 1200]]);
   });
 
   it("pads single digit months and days", async () => {

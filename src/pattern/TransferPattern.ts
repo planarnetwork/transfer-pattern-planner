@@ -1,6 +1,6 @@
-import type { Duration, Time } from "@gb-transit/gtfs-loader";
-import type { TimetableLeg, Transfer } from "../journey/Journey.js";
+import type { Time } from "@gb-transit/gtfs-loader";
 import type { StopIdx } from "../gtfs/StopTable.js";
+import { addLeg, type LegChain, toLegs } from "./LegChain.js";
 import { arrivalOf, type TransferPatternNode } from "./TransferPatternNode.js";
 import type { JourneyLegs, OriginDepartureTimes } from "./TransferPatternPlanner.js";
 
@@ -21,12 +21,28 @@ export class TransferPattern {
    * Return a journey seed for every child
    */
   public getJourneys(originTimes: OriginDepartureTimes): JourneyLegs[] {
-    const time = originTimes.get(this.stop) as Time;
+    const found: LegChain[] = [];
 
-    return this.children.flatMap(n => this.getJourneysFromNode(n, time, []));
+    this.addJourneys(originTimes, found);
+
+    return found.map(toLegs);
   }
 
-  private getJourneysFromNode(node: TransferPatternNode, time: Time, transfers: Transfer[]): JourneyLegs[] {
+  /** The same journeys, added to those found without copying their legs out */
+  public addJourneys(originTimes: OriginDepartureTimes, found: LegChain[]): void {
+    const time = originTimes.get(this.stop) as Time;
+
+    for (const node of this.children) {
+      this.addJourneysFromNode(node, time, null, found);
+    }
+  }
+
+  private addJourneysFromNode(
+    node: TransferPatternNode,
+    time: Time,
+    walks: LegChain | null,
+    found: LegChain[]
+  ): void {
     // todo perf test: is this filter needed
     const timetableLegs = node.timetableLegs.filter(l => l.stopTimes[0].departureTime >= time);
     const transfer = node.findTransfer(time);
@@ -36,32 +52,26 @@ export class TransferPattern {
     // every leg of a node arrives at the station the node is, so the interchange added on arriving
     // is the node's own rather than one looked up by where the leg ended. The walk goes first, as child
     // nodes are asked for legs in the order they are reached
-    const walked = isWalkSooner
-      ? node.children.flatMap(n =>
-        this.getJourneysFromNode(n, time + transfer.duration + node.interchange, [...transfers, transfer])
-      )
-      : [];
+    if (isWalkSooner) {
+      const walked = addLeg(walks, transfer);
 
-    if (timetableLegs.length === 0) {
-      return walked;
+      for (const child of node.children) {
+        this.addJourneysFromNode(child, time + transfer.duration + node.interchange, walked, found);
+      }
     }
 
-    return walked.concat(node.children.length === 0
-      ? timetableLegs.map(l => [...transfers, l])
-      : node.children.flatMap(
-        childNode => this.getJourneysFromChildNode(childNode, transfers, timetableLegs, node.interchange)
-      ));
-  }
+    if (node.children.length === 0) {
+      for (const leg of timetableLegs) {
+        found.push(addLeg(walks, leg));
+      }
 
-  private getJourneysFromChildNode(
-    childNode: TransferPatternNode,
-    transfers: Transfer[],
-    timetableLegs: TimetableLeg[],
-    interchange: Duration
-  ): JourneyLegs[] {
-    return timetableLegs.flatMap(l => childNode.getJourneys(
-      [...transfers, l],
-      l.stopTimes[l.stopTimes.length - 1].arrivalTime + interchange
-    ));
+      return;
+    }
+
+    for (const child of node.children) {
+      for (const leg of timetableLegs) {
+        child.addJourneys(addLeg(walks, leg), arrivalOf(leg) + node.interchange, found);
+      }
+    }
   }
 }

@@ -1,6 +1,7 @@
 import type { DateNumber, DayOfWeek, Time } from "@gb-transit/gtfs-loader";
 import type { AnyLeg } from "../journey/Journey.js";
 import type { StopIdx } from "../gtfs/StopTable.js";
+import { type LegChain, toLegs } from "./LegChain.js";
 import type { TransferPatternFactory } from "./TransferPatternFactory.js";
 
 /**
@@ -18,10 +19,26 @@ export class TransferPatternPlanner {
     date: DateNumber,
     dow: DayOfWeek
   ): JourneyLegs[] {
+    return this.search(originTimes, destinations, date, dow).map(toLegs);
+  }
+
+  /** The journeys of `plan`, without the legs of each copied out */
+  public search(
+    originTimes: OriginDepartureTimes,
+    destinations: StopIdx[],
+    date: DateNumber,
+    dow: DayOfWeek
+  ): LegChain[] {
     const origins = [...originTimes.keys()];
     const patterns = this.transferPatternRepository.getTransferPatterns(origins, destinations, date, dow);
 
-    return patterns.flatMap(pattern => pattern.getJourneys(originTimes));
+    const found: LegChain[] = [];
+
+    for (const pattern of patterns) {
+      pattern.addJourneys(originTimes, found);
+    }
+
+    return found;
   }
 
 }

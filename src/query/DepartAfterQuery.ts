@@ -1,18 +1,24 @@
 import type { DayOfWeek, StopID, Time } from "@gb-transit/gtfs-loader";
 import type { GtfsData } from "../gtfs/GtfsLoader.js";
 import { type StopIdx, type StopTable, UNKNOWN_STOP } from "../gtfs/StopTable.js";
-import type { Journey } from "../journey/Journey.js";
+import type { AnyLeg, Journey } from "../journey/Journey.js";
 import { JourneyFactory } from "../journey/JourneyFactory.js";
 import { TimetableLegRepository } from "../pattern/repository/TimetableLegRepository.js";
+import { type LegChain, toLegs } from "../pattern/LegChain.js";
 import type { TransferPatternRepository } from "../pattern/repository/TransferPatternRepository.js";
 import { TransferRepository } from "../pattern/repository/TransferRepository.js";
 import { TransferPatternFactory } from "../pattern/TransferPatternFactory.js";
 import { type OriginDepartureTimes, TransferPatternPlanner } from "../pattern/TransferPatternPlanner.js";
 import type { JourneyFilter } from "./JourneyFilter.js";
-import { MultipleCriteriaFilter } from "./MultipleCriteriaFilter.js";
+import { unbeaten } from "./MultipleCriteriaFilter.js";
+import { trimToGroups } from "./trimToGroups.js";
 
 /**
- * Search for journeys between a set of origin and destinations departing after a given time.
+ * Search for journeys between a set of origin and destinations departing after a given time: the best
+ * from any origin to any destination.
+ *
+ * Unless it is given filters of its own, the journeys are those a MultipleCriteriaFilter keeps, and
+ * only those are built.
  *
  * A feed and the transfer patterns for it are all this needs, and both are loaded the same way
  * wherever this runs. They are read against one stop table, which is what lets them speak of a
@@ -33,13 +39,15 @@ export class DepartAfterQuery {
   private readonly planner: TransferPatternPlanner;
   private readonly resultsFactory = new JourneyFactory();
   private readonly stops: StopTable;
+  private readonly stations: GtfsData["stations"];
 
   constructor(
     gtfs: GtfsData,
     private readonly patterns: TransferPatternRepository,
-    private readonly filters: JourneyFilter[] = [new MultipleCriteriaFilter()]
+    private readonly filters?: JourneyFilter[]
   ) {
     this.stops = gtfs.stops;
+    this.stations = gtfs.stations;
     this.planner = new TransferPatternPlanner(
       new TransferPatternFactory(
         patterns,
@@ -59,6 +67,7 @@ export class DepartAfterQuery {
   public async plan(origins: StopID[], destinations: StopID[], date: Date, time: Time): Promise<Journey[]> {
     // the planner works in stop indexes, the query in the codes the caller knows
     const from = this.toStopIndexes(origins);
+    const to = this.toStopIndexes(destinations);
 
     await this.patterns.prepare?.(from);
 
@@ -66,11 +75,40 @@ export class DepartAfterQuery {
 
     const dateNumber = this.getDateNumber(date);
     const dayOfWeek = date.getDay() as DayOfWeek;
-    const journeyLegs = this.planner.plan(originTimes, this.toStopIndexes(destinations), dateNumber, dayOfWeek);
-    const journeys = journeyLegs.map(legs => this.resultsFactory.getJourney(legs));
+    const found = this.planner.search(originTimes, to, dateNumber, dayOfWeek);
+
+    // the codes of the stations a journey is trimmed to, which leaves out one in both sets as the planner does
+    const sources = new Set(from.map(stop => this.stops.nameOf(stop)));
+    const targets = new Set(to.filter(stop => !originTimes.has(stop)).map(stop => this.stops.nameOf(stop)));
+    const trim = (legs: AnyLeg[]) => trimToGroups(legs, sources, targets, this.stations);
+
+    if (this.filters === undefined) {
+      return this.bestOf(found, trim);
+    }
+
+    const journeys = found.map(chain => this.resultsFactory.getJourney(trim(toLegs(chain))));
 
     // apply each filter to the results
     return this.filters.reduce((rs, filter) => filter.apply(rs), journeys);
+  }
+
+  /**
+   * What a MultipleCriteriaFilter would keep of the journeys found, building only those it keeps.
+   * Trimming one can put it ahead of another, so they are compared again where any was.
+   */
+  private bestOf(found: LegChain[], trim: (legs: AnyLeg[]) => AnyLeg[]): Journey[] {
+    const best = unbeaten(found.map(chain => this.resultsFactory.getTimes(chain)));
+    let trimmed = false;
+
+    const journeys = best.map(times => {
+      const legs = toLegs(times.legs);
+      const within = trim(legs);
+      trimmed ||= within !== legs;
+
+      return this.resultsFactory.getJourney(within);
+    });
+
+    return trimmed ? unbeaten(journeys) : journeys;
   }
 
   /**
@@ -78,9 +116,12 @@ export class DepartAfterQuery {
    * out rather than planned for
    */
   private toStopIndexes(stops: StopID[]): StopIdx[] {
-    return stops
+    const indexes = stops
       .map(stop => this.stops.indexOf(stop))
       .filter(stop => stop !== UNKNOWN_STOP);
+
+    // each once and in one order however they are listed, so that a tie between journeys goes the same way
+    return [...new Set(indexes)].sort((a, b) => a - b);
   }
 
   // read in local time to agree with getDay(), otherwise the date and the day of week can describe different days
