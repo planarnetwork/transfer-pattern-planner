@@ -25,6 +25,7 @@ export * from "./pattern/repository/StationTransferTree.js";
 export * from "./pattern/repository/TimetableLegRepository.js";
 export * from "./pattern/repository/TransferPatternRepository.js";
 export * from "./pattern/repository/TransferRepository.js";
+export * from "./pattern/LegChain.js";
 export * from "./pattern/TransferPattern.js";
 export * from "./pattern/TransferPatternFactory.js";
 export * from "./pattern/TransferPatternNode.js";

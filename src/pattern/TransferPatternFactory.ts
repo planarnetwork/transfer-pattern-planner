@@ -21,6 +21,10 @@ export class TransferPatternFactory {
 
   /**
    * Create a transfer pattern for every origin. Each transfer pattern may arrive at a different destination.
+   *
+   * The sets are places rather than lists of queries: a station in both is not a destination, and a
+   * journey begins at the last origin it calls at and ends at the first destination. Every origin is
+   * taken to be left at the same time.
    */
   public getTransferPatterns(
     origins: StopIdx[],
@@ -28,50 +32,49 @@ export class TransferPatternFactory {
     date: DateNumber,
     dow: DayOfWeek
   ): TransferPattern[] {
-    return origins.map(origin => this.getTransferPatternForOrigin(origin, destinations, date, dow));
-  }
+    const trees = new Map(origins.map(origin => [origin, { stop: origin, children: new Map() } as PatternTreeNode]));
+    const targets = new Set(destinations.filter(destination => !trees.has(destination)));
 
-  private getTransferPatternForOrigin(
-    origin: StopIdx,
-    destinations: StopIdx[],
-    date: DateNumber,
-    dow: DayOfWeek
-  ): TransferPattern {
-    const tree = { stop: origin, children: new Map() } as PatternTreeNode;
-
-    for (const destination of destinations) {
-      // a pair with no pattern between them is not an error, there is just no journey to plan
-      for (const patternStops of this.patternRepository.getPatterns(origin, destination)) {
-        if (this.doesNotContainAnotherDestination(patternStops, destinations)) {
-          let treeNode = tree;
-
-          for (const stop of [...patternStops, destination]) {
-            let child = treeNode.children.get(stop);
-
-            if (child === undefined) {
-              child = { stop, parent: treeNode, children: new Map() };
-              treeNode.children.set(stop, child);
-            }
-
-            treeNode = child;
-          }
+    for (const origin of trees.keys()) {
+      for (const destination of targets) {
+        // a pair with no pattern between them is not an error, there is just no journey to plan
+        for (const between of this.patternRepository.getPatterns(origin, destination)) {
+          this.addPattern(trees, targets, [origin, ...between, destination]);
         }
       }
     }
 
-    return new TransferPattern(
-      origin,
+    return [...trees.values()].map(tree => new TransferPattern(
+      tree.stop,
       [...tree.children.values()].map(n => this.getPatternNode(n, date, dow))
-    );
+    ));
   }
 
   /**
-   * A pattern changing at another destination is dropped because the pattern ending there is in the
-   * same tree, so the journey is offered once rather than twice. Origins are not filtered this way:
-   * each has its own tree and nothing joins them, so such a pattern would have no substitute.
+   * Add the part of a pattern that runs from the last origin it calls at to the first destination, to
+   * the tree of that origin. So no journey walks from one origin to another or from one destination
+   * to another, and none is lost where the patterns between those two stations alone do not have it.
    */
-  private doesNotContainAnotherDestination(pattern: StopIdx[], destinations: StopIdx[]): boolean {
-    return destinations.every(s => !pattern.includes(s));
+  private addPattern(trees: Map<StopIdx, PatternTreeNode>, destinations: Set<StopIdx>, stops: StopIdx[]): void {
+    const end = stops.findIndex(stop => destinations.has(stop));
+    let start = end - 1;
+
+    while (!trees.has(stops[start])) {
+      start--;
+    }
+
+    let treeNode = trees.get(stops[start]) as PatternTreeNode;
+
+    for (let i = start + 1; i <= end; i++) {
+      let child = treeNode.children.get(stops[i]);
+
+      if (child === undefined) {
+        child = { stop: stops[i], parent: treeNode, children: new Map() };
+        treeNode.children.set(stops[i], child);
+      }
+
+      treeNode = child;
+    }
   }
 
   private getPatternNode(

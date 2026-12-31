@@ -7,7 +7,7 @@ Implementation of Hannah Bast's [transfer pattern journey planner](https://ad.in
 
 In addition to the algorithm described in the paper this implementation:
  - Checks calendars to ensure services are running on the specified day
- - Origins and destinations may be a set of stations
+ - Origins and destinations may be [sets of stations](#sets-of-stations)
  - Interchange time at each station is applied
  - Pickup / set down marker of stop times are obeyed
  - Overtaken trains are removed
@@ -174,6 +174,14 @@ const results = await query.plan(
 );
 ```
 
+### Sets of stations
+
+A query answers a set of origins and destinations with the best journeys from any of the one to any of
+the other, each naming the stations it uses. A journey does not walk from one origin to another or from
+one destination to another, a train which calls at several is boarded at the last origin and left at the
+first destination, and a station in both sets is not a destination. For the best journeys to each of
+several stations, plan once for each and join the results.
+
 ### Wiring it up yourself
 
 The container is a convenience. A feed and the patterns for it are all a query needs:
@@ -194,7 +202,9 @@ const journeys = await query.plan(["NRW"], ["LST"], new Date(), 9 * 60 * 60);
 ```
 
 Use `toGtfsData(feed, stops)` if you already have a feed from `@gb-transit/gtfs-loader`, and pass
-your own `JourneyFilter[]` as the third argument to replace the default `MultipleCriteriaFilter`.
+your own `JourneyFilter[]` as the third argument to replace the default `MultipleCriteriaFilter`. A
+query given no filters builds only the journeys the default would keep, so it is several times faster
+than one given any, which builds them all.
 
 ### Reading a station at a time
 

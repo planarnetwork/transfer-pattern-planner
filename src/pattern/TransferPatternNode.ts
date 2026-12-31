@@ -1,5 +1,6 @@
 import type { Duration, Time } from "@gb-transit/gtfs-loader";
 import { type AnyLeg, isTransfer, type TimetableLeg, type Transfer } from "../journey/Journey.js";
+import { addLeg, type LegChain, toLegs } from "./LegChain.js";
 import type { JourneyLegs } from "./TransferPatternPlanner.js";
 
 /**
@@ -18,27 +19,44 @@ export class TransferPatternNode {
   ) {}
 
   /**
-   * Using the existing legs find the next available leg that arrives at this node. Continue creating journeys for each
-   * child node until there are none left and the pattern is complete.
-   *
-   * If a leg cannot be found return an empty array, nullifying the journey so far.
+   * The journeys that continue the existing legs from this node
    */
   public getJourneys(legs: AnyLeg[], departureTime: Time): JourneyLegs[] {
+    const found: LegChain[] = [];
+
+    this.addJourneys(legs.reduce<LegChain | null>(addLeg, null), departureTime, found);
+
+    return found.map(toLegs);
+  }
+
+  /**
+   * Using the existing legs find the next available leg that arrives at this node. Continue creating journeys for each
+   * child node until there are none left and the pattern is complete, which is when the journey is added to those found.
+   *
+   * If a leg cannot be found nothing is added, nullifying the journey so far.
+   */
+  public addJourneys(legs: LegChain | null, departureTime: Time, found: LegChain[]): void {
     const leg = this.findLeg(departureTime);
 
     if (!leg) {
-      return [];
+      return;
     }
 
+    const extended = addLeg(legs, leg);
+
     if (this.children.length === 0) {
-      return [[...legs, leg]];
+      found.push(extended);
+
+      return;
     }
 
     const arrivalTime = isTransfer(leg)
       ? departureTime + leg.duration + this.interchange
       : leg.stopTimes[leg.stopTimes.length - 1].arrivalTime + this.interchange;
 
-    return this.children.flatMap(p => p.getJourneys([...legs, leg], arrivalTime));
+    for (const child of this.children) {
+      child.addJourneys(extended, arrivalTime, found);
+    }
   }
 
   /**
