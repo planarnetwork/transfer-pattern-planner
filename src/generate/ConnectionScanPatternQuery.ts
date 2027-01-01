@@ -1,8 +1,8 @@
-import { getDateNumber, getDayOfWeek } from "@gb-transit/gtfs-loader";
+import { getDateNumber, getDayOfWeek, getTransferHours } from "@gb-transit/gtfs-loader";
 import type { StopID, Time } from "@gb-transit/gtfs-loader";
 import {
-  type ConnectionIndex, firstArrivingAt, type GtfsData, type ScanResults, ScanResultsFactory, type StopIdx,
-  UNKNOWN_STOP
+  type ConnectionIndex, type DatedTransfers, firstArrivingAt, type GtfsData, type ScanResults, ScanResultsFactory,
+  type StopIdx, transfersOn, UNKNOWN_STOP
 } from "connection-scan-algorithm";
 import { ConnectionScanResults } from "./ConnectionScanResults.js";
 import type { PatternQuery } from "./PatternQuery.js";
@@ -27,7 +27,10 @@ export class ConnectionScanPatternQuery implements PatternQuery {
   public plan(origin: StopID, dateObj: Date): string[] {
     const date = getDateNumber(dateObj);
     const running = this.gtfs.calendar.runningOn(date, getDayOfWeek(date));
-    const results = new ConnectionScanResults(this.gtfs);
+    const transfers = transfersOn(this.gtfs.transfers, date);
+    // a shared timetable has the footpaths of the date, with their hours but without the feed's rows
+    const results = new ConnectionScanResults(this.gtfs, (this.gtfs.transfers as Partial<DatedTransfers>).hours
+      ?? this.gtfs.transfers.transfer.map(row => getTransferHours(row, date)));
 
     // an origin the feed has no station for is not reachable, which is how the scan treats it too
     if (this.gtfs.stopTable.indexOf(origin) === UNKNOWN_STOP) {
@@ -37,7 +40,7 @@ export class ConnectionScanPatternQuery implements PatternQuery {
     let time = 1;
 
     while (time < this.ONE_DAY) {
-      time = results.add(this.scan(origin, time, running));
+      time = results.add(this.scan(origin, time, running, transfers));
     }
 
     return results.lines();
@@ -46,12 +49,12 @@ export class ConnectionScanPatternQuery implements PatternQuery {
   /**
    * ConnectionScanAlgorithm.scan, but reading to the end: it stops at once without destinations
    */
-  private scan(origin: StopID, departureTime: Time, running: Uint8Array): ConnectionIndex {
+  private scan(origin: StopID, departureTime: Time, running: Uint8Array, transfers: DatedTransfers): ConnectionIndex {
     const { connections } = this.gtfs;
-    const results = this.scanResults.create({ [origin]: departureTime }, []);
+    const results = this.scanResults.create({ [origin]: departureTime }, [], transfers);
 
     for (const station of results.getOrigins()) {
-      this.scanTransfers(results, station, 0);
+      this.scanTransfers(results, transfers, station, 0);
     }
 
     for (let c = firstArrivingAt(connections, departureTime); c < connections.length; c++) {
@@ -59,7 +62,7 @@ export class ConnectionScanPatternQuery implements PatternQuery {
         const legs = results.setConnection(c);
 
         if (legs !== 0) {
-          this.scanTransfers(results, connections.arrivalStation[c], legs);
+          this.scanTransfers(results, transfers, connections.arrivalStation[c], legs);
         }
       }
     }
@@ -67,8 +70,7 @@ export class ConnectionScanPatternQuery implements PatternQuery {
     return results.getConnectionIndex();
   }
 
-  private scanTransfers(results: ScanResults, origin: StopIdx, legs: number): void {
-    const { transfers } = this.gtfs;
+  private scanTransfers(results: ScanResults, transfers: DatedTransfers, origin: StopIdx, legs: number): void {
     const start = transfers.offsets[origin];
     const end = transfers.offsets[origin + 1];
 
@@ -80,7 +82,7 @@ export class ConnectionScanPatternQuery implements PatternQuery {
 
     for (let t = start; t < end; t++) {
       if (results.isReachedByTransfer(t, legs)) {
-        this.scanTransfers(results, transfers.destination[t], results.getLegsAfterWalking(legs));
+        this.scanTransfers(results, transfers, transfers.destination[t], results.getLegsAfterWalking(legs));
       }
     }
   }

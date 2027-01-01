@@ -47,7 +47,7 @@ export class TransferPattern {
     const timetableLegs = node.timetableLegs.filter(l => l.stopTimes[0].departureTime >= time);
     const transfer = node.findTransfer(time);
     const isWalkSooner = transfer !== null && node.children.length > 0
-      && (timetableLegs.length === 0 || time + transfer.duration < arrivalOf(timetableLegs[0]));
+      && (timetableLegs.length === 0 || node.arrivalOnFoot(transfer, time) < arrivalOf(timetableLegs[0]));
 
     // every leg of a node arrives at the station the node is, so the interchange added on arriving
     // is the node's own rather than one looked up by where the leg ended. The walk goes first, as child
@@ -56,7 +56,7 @@ export class TransferPattern {
       const walked = addLeg(walks, transfer);
 
       for (const child of node.children) {
-        this.addJourneysFromNode(child, time + transfer.duration + node.interchange, walked, found);
+        this.addJourneysFromNode(child, node.arrivalOnFoot(transfer, time) + node.interchange, walked, found);
       }
     }
 

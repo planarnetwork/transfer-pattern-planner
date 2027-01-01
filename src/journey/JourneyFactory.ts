@@ -1,6 +1,8 @@
-import type { Time } from "@gb-transit/gtfs-loader";
-import type { LegChain } from "../pattern/LegChain.js";
-import { type AnyLeg, isTransfer, type Journey } from "./Journey.js";
+import {
+  getTransferHours, isOpenAllDay, lastSetOffTime, setOffTime, type DateNumber, type Time
+} from "@gb-transit/gtfs-loader";
+import { addLeg, type LegChain, toLegs } from "../pattern/LegChain.js";
+import { type AnyLeg, isTransfer, type Journey, type Transfer } from "./Journey.js";
 
 /**
  * Creates journeys from an array of legs.
@@ -8,14 +10,17 @@ import { type AnyLeg, isTransfer, type Journey } from "./Journey.js";
 export class JourneyFactory {
 
   /**
-   * Take the given legs and calculate the journey origin, destination, departureTime and arrivalTime
+   * Take the given legs and calculate the journey origin, destination, departureTime and arrivalTime.
+   * The date and time are those searched, which footpath hours depend on.
    */
-  public getJourney(legs: AnyLeg[]): Journey {
+  public getJourney(legs: AnyLeg[], date: DateNumber = 0, time: Time = 0): Journey {
+    const { departureTime, arrivalTime } = this.getTimes(legs.reduce<LegChain | null>(addLeg, null)!, date, time);
+
     return {
       origin: legs[0].origin,
       destination: legs[legs.length - 1].destination,
-      arrivalTime: this.getArrivalTime(legs),
-      departureTime: this.getDepartureTime(legs),
+      arrivalTime,
+      departureTime,
       legs: legs
     };
   }
@@ -23,62 +28,48 @@ export class JourneyFactory {
   /**
    * The departureTime and arrivalTime `getJourney` would give these legs, read without copying them
    * out, so that the journeys worth building can be chosen first.
+   *
+   * The times leave out interchange times. A journey made only of footpaths has none unless one of them
+   * has opening hours, as it can be made whenever the passenger likes: with hours it departs when asked
+   * and arrives after any waiting.
    */
-  public getTimes(chain: LegChain): JourneyTimes {
-    let departureTime = 0;
-    let arrivalTime: Time | undefined;
-    let walkingBefore = 0;
-    let walkingAfter = 0;
+  public getTimes(chain: LegChain, date: DateNumber = 0, time: Time = 0): JourneyTimes {
+    let departureTime: Time | undefined;
 
     for (let link: LegChain | null = chain; link !== null; link = link.previous) {
       const { leg } = link;
 
-      if (isTransfer(leg)) {
-        walkingBefore += leg.duration;
-        walkingAfter += arrivalTime === undefined ? leg.duration : 0;
-      }
-      else {
-        arrivalTime ??= leg.stopTimes[leg.stopTimes.length - 1].arrivalTime + walkingAfter;
+      if (!isTransfer(leg)) {
         departureTime = leg.stopTimes[0].departureTime;
-        walkingBefore = 0;
+      }
+      else if (departureTime !== undefined) {
+        departureTime = lastSetOffTime(getTransferHours(leg, date), departureTime - leg.duration);
       }
     }
 
-    return arrivalTime === undefined
+    if (departureTime !== undefined) {
+      return { departureTime, arrivalTime: this.endOf(chain, date, time), legs: chain };
+    }
+
+    return toLegs(chain).every(leg => isOpenAllDay(getTransferHours(leg as Transfer, date)))
       ? { departureTime: 0, arrivalTime: 0, legs: chain }
-      : { departureTime: departureTime - walkingBefore, arrivalTime, legs: chain };
+      : { departureTime: time, arrivalTime: this.endOf(chain, date, time), legs: chain };
   }
 
-  private getDepartureTime(legs: AnyLeg[]): Time {
-    let transferDuration = 0;
-
-    for (const leg of legs) {
-      if (isTransfer(leg)) {
-        transferDuration += leg.duration;
-      }
-      else {
-        return leg.stopTimes[0].departureTime - transferDuration;
-      }
+  /**
+   * When the chain is over: its last train's arrival and then the walks after it, or for one walked all
+   * the way from the time given
+   */
+  private endOf(chain: LegChain | null, date: DateNumber, time: Time): Time {
+    if (chain === null) {
+      return time;
     }
 
-    return 0;
-  }
+    const { leg, previous } = chain;
 
-  private getArrivalTime(legs: AnyLeg[]): Time {
-    let transferDuration = 0;
-
-    for (let i = legs.length - 1; i >= 0; i--) {
-      const leg = legs[i];
-
-      if (isTransfer(leg)) {
-        transferDuration += leg.duration;
-      }
-      else {
-        return leg.stopTimes[leg.stopTimes.length - 1].arrivalTime + transferDuration;
-      }
-    }
-
-    return 0;
+    return isTransfer(leg)
+      ? setOffTime(getTransferHours(leg, date), this.endOf(previous, date, time)) + leg.duration
+      : leg.stopTimes[leg.stopTimes.length - 1].arrivalTime;
   }
 
 }

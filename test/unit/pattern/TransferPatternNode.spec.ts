@@ -62,27 +62,29 @@ describe("TransferPatternNode", () => {
     expect(journey1[1]).toEqual(timetable2);
   });
 
-  it("returns a footpath that has not opened yet when it later does", () => {
+  it("waits for a footpath that has not opened yet", () => {
     const transfer = tr("B", "C", 10, 1000, 1200);
     const node = new TransferPatternNode([], [transfer], [], 0);
 
-    expect(node.findTransfer(900)).toEqual(null);
-    expect(node.findTransfer(1100)).toEqual(transfer);
+    expect(node.findTransfer(900)).toEqual(transfer);
+    expect(node.arrivalOnFoot(transfer, 900)).toEqual(1010);
+    expect(node.arrivalOnFoot(transfer, 1100)).toEqual(1110);
   });
 
-  it("returns a footpath whose window opens after one that has already been used", () => {
+  it("takes whichever footpath of a pair arrives first", () => {
     const later = tr("B", "C", 10, 1000, 1200);
     const earlier = tr("B", "C", 15, 600, 900);
     const node = new TransferPatternNode([], [later, earlier], [], 0);
 
     expect(node.findTransfer(700)).toEqual(earlier);
-    expect(node.findTransfer(1100)).toEqual(later);
+    expect(node.findTransfer(990)).toEqual(later);
   });
 
-  it("does not return a footpath whose window has closed", () => {
-    const node = new TransferPatternNode([], [tr("B", "C", 10, 600, 900)], [], 0);
+  it("waits until the next day for a footpath that has closed", () => {
+    const transfer = tr("B", "C", 10, 600, 900);
+    const node = new TransferPatternNode([], [transfer], [], 0);
 
-    expect(node.findTransfer(1000)).toEqual(null);
+    expect(node.arrivalOnFoot(transfer, 1000)).toEqual(86400 + 610);
   });
 
   it("asks child nodes to complete the journey", () => {

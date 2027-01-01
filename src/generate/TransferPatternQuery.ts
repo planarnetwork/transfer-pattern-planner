@@ -41,7 +41,7 @@ export class TransferPatternQuery implements PatternQuery {
     while (time < this.ONE_DAY) {
       const [kConnections] = this.raptor.scan(new Map([[stop, time]]), date);
 
-      time = results.add(kConnections, this.network);
+      time = results.add(kConnections, this.network, date);
     }
 
     return results.lines();

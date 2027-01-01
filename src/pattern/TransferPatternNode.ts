@@ -1,4 +1,4 @@
-import type { Duration, Time } from "@gb-transit/gtfs-loader";
+import { getTransferHours, setOffTime, type DateNumber, type Duration, type Time } from "@gb-transit/gtfs-loader";
 import { type AnyLeg, isTransfer, type TimetableLeg, type Transfer } from "../journey/Journey.js";
 import { addLeg, type LegChain, toLegs } from "./LegChain.js";
 import type { JourneyLegs } from "./TransferPatternPlanner.js";
@@ -15,7 +15,8 @@ export class TransferPatternNode {
     private readonly transfers: Transfer[],
     public children: TransferPatternNode[],
     /** the time it takes to change at the station this node is, added on arriving here */
-    public readonly interchange: Duration
+    public readonly interchange: Duration,
+    private readonly date: DateNumber = 0
   ) {}
 
   /**
@@ -51,7 +52,7 @@ export class TransferPatternNode {
     }
 
     const arrivalTime = isTransfer(leg)
-      ? departureTime + leg.duration + this.interchange
+      ? this.arrivalOnFoot(leg, departureTime) + this.interchange
       : leg.stopTimes[leg.stopTimes.length - 1].arrivalTime + this.interchange;
 
     for (const child of this.children) {
@@ -66,7 +67,7 @@ export class TransferPatternNode {
     const leg = this.findTimetableLeg(departureTime);
     const transfer = this.findTransfer(departureTime);
 
-    if (transfer === null || (leg !== null && arrivalOf(leg) <= departureTime + transfer.duration)) {
+    if (transfer === null || (leg !== null && arrivalOf(leg) <= this.arrivalOnFoot(transfer, departureTime))) {
       return leg;
     }
 
@@ -86,11 +87,28 @@ export class TransferPatternNode {
   }
 
   /**
-   * Unlike the timetable legs the footpaths are not in time order and a window that has not opened yet will open at a
-   * later time, so there is no cursor to move: the list, which is short, is scanned in full every time.
+   * The footpath which arrives first, waiting for it to open if need be. They are not in time order, so
+   * unlike the timetable legs there is no cursor to move: the list, which is short, is read in full.
    */
   public findTransfer(departureTime: Time): Transfer | null {
-    return this.transfers.find(t => t.startTime <= departureTime && t.endTime >= departureTime) ?? null;
+    let found: Transfer | null = null;
+    let arrival = Number.MAX_SAFE_INTEGER;
+
+    for (const transfer of this.transfers) {
+      const by = this.arrivalOnFoot(transfer, departureTime);
+
+      if (by < arrival) {
+        found = transfer;
+        arrival = by;
+      }
+    }
+
+    return found;
+  }
+
+  /** When a footpath reached at the time ends */
+  public arrivalOnFoot(transfer: Transfer, departureTime: Time): Time {
+    return setOffTime(getTransferHours(transfer, this.date), departureTime) + transfer.duration;
   }
 }
 

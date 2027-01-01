@@ -1,16 +1,18 @@
 import { getDateNumber, getDayOfWeek, Service } from "@gb-transit/gtfs-loader";
 import type { DateNumber, StopID, Trip } from "@gb-transit/gtfs-loader";
-import { type Connections, type GtfsData, StopTable, TripCalendar } from "connection-scan-algorithm";
+import {
+  type Connections, type DatedTransfers, type GtfsData, StopTable, transfersOn, TripCalendar
+} from "connection-scan-algorithm";
 
 /**
- * The connections running on one date, and the footpaths and interchange between them, on
+ * The connections running on one date, the footpaths open on it and the interchange between them, on
  * SharedArrayBuffers so every worker reads the same timetable rather than a copy of the feed.
  */
 export interface SharedTimetable {
   date: DateNumber;
   /** trips are numbered among those that run on the date */
   connections: Connections;
-  footpaths: Pick<GtfsData["transfers"], "offsets" | "origin" | "destination" | "duration">;
+  footpaths: Pick<DatedTransfers, "offsets" | "origin" | "destination" | "duration" | "hours">;
   interchange: Int32Array;
   /** the code of each station, by index */
   stations: StopID[];
@@ -20,7 +22,8 @@ export interface SharedTimetable {
 export function shareTimetable(gtfs: GtfsData, dateObj: Date): SharedTimetable {
   const date = getDateNumber(dateObj);
   const running = gtfs.calendar.runningOn(date, getDayOfWeek(date));
-  const { connections, transfers } = gtfs;
+  const { connections } = gtfs;
+  const transfers = transfersOn(gtfs.transfers, date);
   const tripIndex = new Int32Array(gtfs.trips.length).fill(-1);
 
   let length = 0;
@@ -69,7 +72,8 @@ export function shareTimetable(gtfs: GtfsData, dateObj: Date): SharedTimetable {
       offsets: share(transfers.offsets),
       origin: share(transfers.origin),
       destination: share(transfers.destination),
-      duration: share(transfers.duration)
+      duration: share(transfers.duration),
+      hours: transfers.hours
     },
     interchange: share(gtfs.interchange),
     stations: Array.from({ length: gtfs.stopTable.size }, (_, station) => gtfs.stopTable.nameOf(station)),

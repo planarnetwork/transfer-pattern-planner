@@ -68,7 +68,7 @@ describe("TransferPattern", () => {
     ]);
   });
 
-  it("will use a footpath on a branch that reaches it inside its window, having tried one that does not", () => {
+  it("waits for a footpath on a branch which reaches it before it opens", () => {
     const child3 = new TransferPatternNode(
       [tt("C", "D", 1130, 1200)],
       [],
@@ -76,7 +76,7 @@ describe("TransferPattern", () => {
       20
     );
 
-    // both branches ask this node for the same footpath, the first of them before its window opens
+    // both branches ask this node for the same footpath, the first of them before it opens
     const child2 = new TransferPatternNode(
       [],
       [tr("B", "C", 10, 1000, 1200)],
@@ -91,6 +91,7 @@ describe("TransferPattern", () => {
     const journeys = pattern.getJourneys(new Map([[at(stops, "A"), 10]]));
 
     expect(journeys).toEqual([
+      [tr("A", "B", 10), tr("B", "C", 10, 1000, 1200), tt("C", "D", 1130, 1200)],
       [tr("A", "B", 1000), tr("B", "C", 10, 1000, 1200), tt("C", "D", 1130, 1200)]
     ]);
   });
