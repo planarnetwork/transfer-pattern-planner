@@ -83,10 +83,10 @@ export class DepartAfterQuery {
     const trim = (legs: AnyLeg[]) => trimToGroups(legs, sources, targets, this.stations);
 
     if (this.filters === undefined) {
-      return this.bestOf(found, trim);
+      return this.bestOf(found, trim, dateNumber, time);
     }
 
-    const journeys = found.map(chain => this.resultsFactory.getJourney(trim(toLegs(chain))));
+    const journeys = found.map(chain => this.resultsFactory.getJourney(trim(toLegs(chain)), dateNumber, time));
 
     // apply each filter to the results
     return this.filters.reduce((rs, filter) => filter.apply(rs), journeys);
@@ -96,8 +96,8 @@ export class DepartAfterQuery {
    * What a MultipleCriteriaFilter would keep of the journeys found, building only those it keeps.
    * Trimming one can put it ahead of another, so they are compared again where any was.
    */
-  private bestOf(found: LegChain[], trim: (legs: AnyLeg[]) => AnyLeg[]): Journey[] {
-    const best = unbeaten(found.map(chain => this.resultsFactory.getTimes(chain)));
+  private bestOf(found: LegChain[], trim: (legs: AnyLeg[]) => AnyLeg[], date: number, time: Time): Journey[] {
+    const best = unbeaten(found.map(chain => this.resultsFactory.getTimes(chain, date, time)));
     let trimmed = false;
 
     const journeys = best.map(times => {
@@ -105,7 +105,7 @@ export class DepartAfterQuery {
       const within = trim(legs);
       trimmed ||= within !== legs;
 
-      return this.resultsFactory.getJourney(within);
+      return this.resultsFactory.getJourney(within, date, time);
     });
 
     return trimmed ? unbeaten(journeys) : journeys;

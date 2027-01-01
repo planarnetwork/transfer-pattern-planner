@@ -89,7 +89,8 @@ export class TransferPatternFactory {
       timetableLegs,
       transfers,
       [...node.children.values()].map(n => this.getPatternNode(n, date, dow)),
-      this.interchange[node.stop] ?? 0
+      this.interchange[node.stop] ?? 0,
+      date
     );
   }
 

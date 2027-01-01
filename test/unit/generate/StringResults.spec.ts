@@ -120,5 +120,5 @@ function mergePath(path: StopID[], tree: StringResults): void {
     transfers: []
   } as unknown as Network;
 
-  tree.add(kConnections, network);
+  tree.add(kConnections, network, 20181016);
 }

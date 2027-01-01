@@ -1,4 +1,4 @@
-import type { StopID, Time } from "@gb-transit/gtfs-loader";
+import { getTransferHours, lastSetOffTime, type DateNumber, type StopID, type Time } from "@gb-transit/gtfs-loader";
 import { isTransfer, originIndexOf } from "raptor-journey-planner";
 import type { Connection, ConnectionIndex, Network, StopIdx } from "raptor-journey-planner";
 
@@ -20,7 +20,7 @@ export class StringResults {
   /**
    * Extract the path from each kConnection result and store it in an index
    */
-  public add(kConnections: ConnectionIndex, network: Network): number {
+  public add(kConnections: ConnectionIndex, network: Network, date: DateNumber): number {
     let nextDepartureTime = Number.MAX_SAFE_INTEGER;
 
     for (let stop = 0; stop < kConnections.length; stop++) {
@@ -28,7 +28,7 @@ export class StringResults {
 
       for (let k = 1; k < rounds.length; k++) {
         if (rounds[k] !== undefined) {
-          const departureTime = this.record(kConnections, k, stop, network);
+          const departureTime = this.record(kConnections, k, stop, network, date);
 
           if (departureTime !== undefined) {
             nextDepartureTime = Math.min(nextDepartureTime, departureTime + 1);
@@ -85,18 +85,19 @@ export class StringResults {
    * Walk back through the connections to the stop the journey started at, file the stops it was
    * boarded at on the way, and return the time it left the first of them.
    *
-   * Undefined where the connections lead nowhere, which is the only case the day's next departure
-   * should not be taken from.
+   * Undefined where the connections lead nowhere or are only footpaths, which the day's next
+   * departure should not be taken from.
    */
   private record(
     kConnections: ConnectionIndex,
     k: number,
     finalDestination: StopIdx,
-    network: Network
+    network: Network,
+    date: DateNumber
   ): Time | undefined {
     const changePoints = this.changePoints;
 
-    let departureTime = Number.MAX_SAFE_INTEGER;
+    let departureTime: Time | undefined;
     let destination = finalDestination;
     let length = 0;
 
@@ -115,9 +116,15 @@ export class StringResults {
       // the interchange the scan added on arriving here, which the network holds already resolved
       // to a station and defaulted. The feed's own interchange is keyed by its stop ids, so it
       // cannot be looked up by the station a transfer names
-      departureTime = transfer
-        ? departureTime - transfer.duration - network.timetable.interchange[destination]
-        : departureOf(network, connection as Connection);
+      if (!transfer) {
+        departureTime = departureOf(network, connection as Connection);
+      }
+      else if (departureTime !== undefined) {
+        departureTime = lastSetOffTime(
+          getTransferHours(transfer, date),
+          departureTime - transfer.duration - network.timetable.interchange[destination]
+        );
+      }
 
       changePoints[length++] = network.stopIds[origin];
       destination = origin;

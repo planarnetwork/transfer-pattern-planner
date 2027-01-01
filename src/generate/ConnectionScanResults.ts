@@ -1,4 +1,4 @@
-import type { StopID, Time } from "@gb-transit/gtfs-loader";
+import { lastSetOffTime, type StopID, type Time, type TransferHours } from "@gb-transit/gtfs-loader";
 import {
   type ConnectionIndex, type GtfsData, isTransferConnection, NO_CONNECTION, type StopIdx, transferOf
 } from "connection-scan-algorithm";
@@ -13,7 +13,9 @@ export class ConnectionScanResults {
   private readonly changePoints: StopID[] = [];
 
   constructor(
-    private readonly gtfs: GtfsData
+    private readonly gtfs: GtfsData,
+    /** the hours on the date of each footpath the scans record */
+    private readonly hours: TransferHours[]
   ) {}
 
   /**
@@ -75,7 +77,7 @@ export class ConnectionScanResults {
         }
 
         if (departureTime !== undefined) {
-          departureTime -= transfers.duration[t] + interchange[station];
+          departureTime = lastSetOffTime(this.hours[t], departureTime - transfers.duration[t]) - interchange[station];
         }
       }
       else {
