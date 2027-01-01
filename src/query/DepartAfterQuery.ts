@@ -1,7 +1,7 @@
-import type { DayOfWeek, StopID, Time } from "@gb-transit/gtfs-loader";
+import type { DateNumber, DayOfWeek, StopID, Time } from "@gb-transit/gtfs-loader";
 import type { GtfsData } from "../gtfs/GtfsLoader.js";
 import { type StopIdx, type StopTable, UNKNOWN_STOP } from "../gtfs/StopTable.js";
-import type { AnyLeg, Journey } from "../journey/Journey.js";
+import type { Journey } from "../journey/Journey.js";
 import { JourneyFactory } from "../journey/JourneyFactory.js";
 import { TimetableLegRepository } from "../pattern/repository/TimetableLegRepository.js";
 import { type LegChain, toLegs } from "../pattern/LegChain.js";
@@ -11,7 +11,7 @@ import { TransferPatternFactory } from "../pattern/TransferPatternFactory.js";
 import { type OriginDepartureTimes, TransferPatternPlanner } from "../pattern/TransferPatternPlanner.js";
 import type { JourneyFilter } from "./JourneyFilter.js";
 import { unbeaten } from "./MultipleCriteriaFilter.js";
-import { trimToGroups } from "./trimToGroups.js";
+import { JourneyTrimmer } from "./JourneyTrimmer.js";
 
 /**
  * Search for journeys between a set of origin and destinations departing after a given time: the best
@@ -59,69 +59,63 @@ export class DepartAfterQuery {
   }
 
   /**
-   * Plan a journey between the origin and destination set of stops on the given date and time.
-   *
-   * A repository that does not hold every pattern is given the origins first: it cannot go and read
-   * a station while the planning is under way, since none of that is awaited.
+   * Plan a journey between the origin and destination set of stops on the given date and time. A station in both sets
+   * is only used as an origin.
    */
   public async plan(origins: StopID[], destinations: StopID[], date: Date, time: Time): Promise<Journey[]> {
-    // the planner works in stop indexes, the query in the codes the caller knows
-    const from = this.toStopIndexes(origins);
-    const to = this.toStopIndexes(destinations);
+    const originStops = this.getStops(origins);
+    const destinationStops = this.getStops(destinations).filter(stop => !originStops.includes(stop));
 
-    await this.patterns.prepare?.(from);
+    // some repositories have to fetch the patterns of each origin before they can be searched
+    await this.patterns.prepare?.(originStops);
 
-    const originTimes: OriginDepartureTimes = new Map(from.map(stop => [stop, time]));
-
+    const originTimes: OriginDepartureTimes = new Map(originStops.map(stop => [stop, time]));
     const dateNumber = this.getDateNumber(date);
-    const dayOfWeek = date.getDay() as DayOfWeek;
-    const found = this.planner.search(originTimes, to, dateNumber, dayOfWeek);
-
-    // the codes of the stations a journey is trimmed to, which leaves out one in both sets as the planner does
-    const sources = new Set(from.map(stop => this.stops.nameOf(stop)));
-    const targets = new Set(to.filter(stop => !originTimes.has(stop)).map(stop => this.stops.nameOf(stop)));
-    const trim = (legs: AnyLeg[]) => trimToGroups(legs, sources, targets, this.stations);
+    const results = this.planner.search(originTimes, destinationStops, dateNumber, date.getDay() as DayOfWeek);
+    const trimmer = new JourneyTrimmer(this.getCodes(originStops), this.getCodes(destinationStops), this.stations);
 
     if (this.filters === undefined) {
-      return this.bestOf(found, trim, dateNumber, time);
+      return this.getBestJourneys(results, trimmer, dateNumber, time);
     }
 
-    const journeys = found.map(chain => this.resultsFactory.getJourney(trim(toLegs(chain)), dateNumber, time));
+    const journeys = results.map(legs => this.resultsFactory.getJourney(trimmer.trim(toLegs(legs)), dateNumber, time));
 
     // apply each filter to the results
     return this.filters.reduce((rs, filter) => filter.apply(rs), journeys);
   }
 
   /**
-   * What a MultipleCriteriaFilter would keep of the journeys found, building only those it keeps.
-   * Trimming one can put it ahead of another, so they are compared again where any was.
+   * Return the journeys a MultipleCriteriaFilter would keep. The times are compared first as it is faster than creating
+   * every journey.
    */
-  private bestOf(found: LegChain[], trim: (legs: AnyLeg[]) => AnyLeg[], date: number, time: Time): Journey[] {
-    const best = unbeaten(found.map(chain => this.resultsFactory.getTimes(chain, date, time)));
-    let trimmed = false;
+  private getBestJourneys(
+    results: LegChain[],
+    trimmer: JourneyTrimmer,
+    date: DateNumber,
+    time: Time
+  ): Journey[] {
+    const legs = unbeaten(results.map(result => this.resultsFactory.getTimes(result, date, time)))
+      .map(times => toLegs(times.legs));
+    const trimmedLegs = legs.map(l => trimmer.trim(l));
+    const journeys = trimmedLegs.map(l => this.resultsFactory.getJourney(l, date, time));
 
-    const journeys = best.map(times => {
-      const legs = toLegs(times.legs);
-      const within = trim(legs);
-      trimmed ||= within !== legs;
-
-      return this.resultsFactory.getJourney(within, date, time);
-    });
-
-    return trimmed ? unbeaten(journeys) : journeys;
+    // a journey may be better than another once it has been trimmed, so they need comparing again
+    return trimmedLegs.some((l, i) => l !== legs[i]) ? unbeaten(journeys) : journeys;
   }
 
   /**
-   * A station neither the feed nor the patterns names is one nothing runs to or from, so it is left
-   * out rather than planned for
+   * Look up each stop once. They are sorted so the order they are given in doesn't affect the results.
    */
-  private toStopIndexes(stops: StopID[]): StopIdx[] {
+  private getStops(stops: StopID[]): StopIdx[] {
     const indexes = stops
       .map(stop => this.stops.indexOf(stop))
       .filter(stop => stop !== UNKNOWN_STOP);
 
-    // each once and in one order however they are listed, so that a tie between journeys goes the same way
     return [...new Set(indexes)].sort((a, b) => a - b);
+  }
+
+  private getCodes(stops: StopIdx[]): Set<StopID> {
+    return new Set(stops.map(stop => this.stops.nameOf(stop)));
   }
 
   // read in local time to agree with getDay(), otherwise the date and the day of week can describe different days

@@ -117,7 +117,7 @@ export class StringResults {
       // to a station and defaulted. The feed's own interchange is keyed by its stop ids, so it
       // cannot be looked up by the station a transfer names
       if (!transfer) {
-        departureTime = departureOf(network, connection as Connection);
+        departureTime = this.getDepartureTime(network, connection as Connection);
       }
       else if (departureTime !== undefined) {
         departureTime = lastSetOffTime(
@@ -154,12 +154,12 @@ export class StringResults {
 
     if (forwards) {
       for (let i = length - 2; i >= 0; i--) {
-        node = descend(node, changePoints[i]);
+        node = this.getChild(node, changePoints[i]);
       }
     }
     else {
       for (let i = 0; i <= length - 2; i++) {
-        node = descend(node, changePoints[i]);
+        node = this.getChild(node, changePoints[i]);
       }
     }
 
@@ -177,43 +177,41 @@ export class StringResults {
     let pattern = destinations.get(to);
 
     if (pattern === undefined) {
-      pattern = newNode();
+      pattern = this.createNode();
       destinations.set(to, pattern);
     }
 
     return pattern;
   }
 
-}
+  /**
+   * Return the node for the next change point, adding it if this is the first pattern to use it
+   */
+  private getChild(node: PatternNode, stop: StopID): PatternNode {
+    let child = node.children.get(stop);
 
-/**
- * When the connection departs the stop it was boarded at.
- *
- * Read from the timetable rather than the feed's stop times, which hold the same departure but
- * only after the calls have been counted past the passing points. Taking it from the timetable is
- * what lets a pattern be built without the feed, so a worker can share a timetable rather than
- * load one of its own.
- */
-function departureOf(network: Network, [route, trip, from]: Connection): Time {
-  const { stopOffsets, stopTimesBase, tripOffsets, departures } = network.timetable.routes;
-  const stopsInRoute = stopOffsets[route + 1] - stopOffsets[route];
+    if (child === undefined) {
+      child = this.createNode();
+      node.children.set(stop, child);
+    }
 
-  return departures[stopTimesBase[route] + (trip - tripOffsets[route]) * stopsInRoute + from];
-}
-
-function descend(node: PatternNode, stop: StopID): PatternNode {
-  let child = node.children.get(stop);
-
-  if (child === undefined) {
-    child = newNode();
-    node.children.set(stop, child);
+    return child;
   }
 
-  return child;
-}
+  private createNode(): PatternNode {
+    return { children: new Map(), end: false };
+  }
 
-function newNode(): PatternNode {
-  return { children: new Map(), end: false };
+  /**
+   * Read the departure time from the timetable, as the workers that share it don't have the stop times of the feed
+   */
+  private getDepartureTime(network: Network, [route, trip, from]: Connection): Time {
+    const { stopOffsets, stopTimesBase, tripOffsets, departures } = network.timetable.routes;
+    const stopsInRoute = stopOffsets[route + 1] - stopOffsets[route];
+
+    return departures[stopTimesBase[route] + (trip - tripOffsets[route]) * stopsInRoute + from];
+  }
+
 }
 
 /**
