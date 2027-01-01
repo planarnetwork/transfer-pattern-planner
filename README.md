@@ -57,6 +57,8 @@ interchange time at that station, and a row between two stations is a footpath. 
 across that coupling is planned as one trip alongside the two portions, which still run alone on the
 days the other does not.
 
+A footpath is used only on the dates `transfers.txt` allows, by the date searched even after midnight.
+
 ### Transfer Patterns
 
 The patterns come from a file, which is written once for a feed and a date:

@@ -87,8 +87,8 @@
     "vitest": "^5.0.0"
   },
   "dependencies": {
-    "@gb-transit/gtfs-loader": "^1.5.0",
-    "connection-scan-algorithm": "^3.1.0",
-    "raptor-journey-planner": "^5.0.1"
+    "@gb-transit/gtfs-loader": "^1.8.0",
+    "connection-scan-algorithm": "^4.0.0",
+    "raptor-journey-planner": "^6.0.0"
   }
 }

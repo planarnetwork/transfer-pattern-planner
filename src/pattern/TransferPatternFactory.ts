@@ -83,7 +83,7 @@ export class TransferPatternFactory {
     dow: DayOfWeek
   ): TransferPatternNode {
     const timetableLegs = this.timetableLegRepository.getLegs(node.parent.stop, node.stop, date, dow);
-    const transfers = this.transferRepository.getTransfers(node.parent.stop, node.stop);
+    const transfers = this.transferRepository.getTransfers(node.parent.stop, node.stop, date);
 
     return new TransferPatternNode(
       timetableLegs,

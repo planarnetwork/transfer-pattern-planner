@@ -1,9 +1,9 @@
 import { getDateNumber, getDayOfWeek, Service } from "@gb-transit/gtfs-loader";
 import type { DateNumber, StopID, Trip } from "@gb-transit/gtfs-loader";
-import { type Connections, type GtfsData, StopTable, TripCalendar } from "connection-scan-algorithm";
+import { type Connections, type GtfsData, StopTable, transfersOn, TripCalendar } from "connection-scan-algorithm";
 
 /**
- * The connections running on one date, and the footpaths and interchange between them, on
+ * The connections running on one date, the footpaths open on it and the interchange between them, on
  * SharedArrayBuffers so every worker reads the same timetable rather than a copy of the feed.
  */
 export interface SharedTimetable {
@@ -20,7 +20,8 @@ export interface SharedTimetable {
 export function shareTimetable(gtfs: GtfsData, dateObj: Date): SharedTimetable {
   const date = getDateNumber(dateObj);
   const running = gtfs.calendar.runningOn(date, getDayOfWeek(date));
-  const { connections, transfers } = gtfs;
+  const { connections } = gtfs;
+  const transfers = transfersOn(gtfs.transfers, date);
   const tripIndex = new Int32Array(gtfs.trips.length).fill(-1);
 
   let length = 0;
